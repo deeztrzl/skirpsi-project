@@ -1,0 +1,169 @@
+# =============================================================================
+# Konfigurasi Terpusat - Deteksi Manipulasi Digital Citra e-KTP
+# MobileNetV2 + CBAM + Error Level Analysis (ELA)
+# Fase: Pra-Deployment (Data Understanding -> Data Prep -> Modeling -> Evaluation)
+# =============================================================================
+
+seed: 42
+
+paths:
+  casia_dir: "data/casia_v2"
+  ektp_raw_dir: "data/ektp_raw"
+  ektp_processed_dir: "data/ektp_processed"
+  private_mapping_dir: "data/private_mapping"
+  ektp_manifest_csv: "data/ektp_processed/manifest.csv"
+  ektp_splits_csv: "data/ektp_processed/folds.csv"
+  outputs_dir: "outputs"
+
+# Pengaturan pemeriksaan kualitas citra (status "tidak dapat dinilai")
+# Nilai ambang dapat disesuaikan kembali saat eksperimen pengembangan.
+quality_check:
+  min_width: 400
+  min_height: 250
+  min_jpeg_quality: 50          # Estimasi kualitas JPEG minimum (IJG 1-100)
+  min_sharpness_laplacian: 40.0 # Variansi Laplacian minimum (deteksi buram)
+  check_text_readability: false # Opsional (manual review tetap disarankan)
+
+# Pengaturan pemotongan area kartu e-KTP (OpenCV)
+card_crop:
+  target_width: 856             # Rasio aspek standar e-KTP (85.6mm x 53.98mm)
+  target_height: 540
+  min_area_ratio: 0.15          # Minimum luas kontur terhadap total luas citra
+  max_area_ratio: 0.99          # Maksimum luas kontur
+  aspect_ratio_min: 1.25        # Toleransi rasio aspek kartu setelah warp
+  aspect_ratio_max: 1.95
+  fallback_to_full_image: false # Jika false, citra gagal crop ditandai crop_failed
+
+# Pengaturan Error Level Analysis (ELA)
+ela:
+  jpeg_quality: 95              # Sesuai proposal: kompresi ulang kualitas 95%
+  scale_mode: "auto"            # "auto" (255 / max_diff) atau "fixed" (diff * scale_factor)
+  scale_factor: 10.0            # Digunakan hanya jika scale_mode == "fixed"
+
+# Pengaturan citra asli kontrol (kompresi ulang JPEG tanpa edit)
+control_images:
+  jpeg_qualities: [75, 80, 85, 90, 95]
+
+# Pengaturan pembagian 5-fold CV berdasarkan source_id
+cv:
+  n_folds: 5
+  val_ratio_of_remaining: 0.25  # 1 dari 4 fold tersisa dipakai validasi (20% total)
+
+# Pengaturan model
+model:
+  name: "mobilenetv2_cbam"
+  input_mode: "rgb_ela_6ch"     # Opsi: "rgb_ela_6ch", "rgb_only", "ela_only", "dual_stream"
+  image_size: 224               # Ukuran input MobileNetV2 (bisa diuji 224 / 256 / 320)
+  num_classes: 1                # Binary logit (BCEWithLogitsLoss), output P(manipulasi)
+  cbam_reduction: 16            # Reduction ratio pada Channel Attention CBAM
+  cbam_kernel_size: 7           # Kernel size pada Spatial Attention CBAM
+  dropout: 0.3
+  imagenet_pretrained: true     # Bobot ImageNet awal untuk MobileNetV2 (offline cache jika tanpa internet)
+
+# Augmentasi khusus data latih (ELA selalu dihitung ulang setelah augmentasi)
+augmentation:
+  enabled: true
+  jpeg_recompress_prob: 0.5
+  jpeg_quality_range: [70, 95]
+  resize_prob: 0.5
+  resize_scale_range: [0.5, 0.9]
+  horizontal_flip_prob: 0.0     # Default 0 karena teks NIK/layout e-KTP memiliki orientasi tetap
+
+# Tahap 1: Pre-training pada CASIA v2
+pretrain:
+  val_split: 0.2
+  epochs: 25
+  batch_size: 32
+  learning_rate: 0.0003
+  weight_decay: 0.0001
+  scheduler: "cosine"           # "cosine" atau "plateau"
+  early_stopping_patience: 6
+  balance_mode: "class_weight"  # "none", "class_weight", "oversample", "both"
+  num_workers: 4
+  use_amp: true
+  save_dir: "outputs/pretrain_casia"
+
+# Tahap 2: Fine-tuning pada dataset lokal e-KTP (5-fold CV)
+finetune:
+  epochs: 30
+  batch_size: 16
+  learning_rate: 0.0001
+  backbone_lr_multiplier: 0.2   # LR lebih kecil untuk backbone dibanding CBAM & classifier
+  weight_decay: 0.0001
+  freeze_backbone_epochs: 3     # Warmup CBAM & head terlebih dahulu sebelum unfreeze backbone
+  scheduler: "cosine"
+  early_stopping_patience: 8
+  balance_mode: "class_weight"  # "none", "class_weight", "oversample", "both"
+  num_workers: 2
+  use_amp: true
+  save_dir: "outputs/finetune_ektp"
+
+# Evaluasi & penentuan threshold
+evaluation:
+  target_max_far: 0.02          # Target FAR <= 2.0% ditentukan pada data validasi
+  default_threshold: 0.5        # Threshold pembanding
+  threshold_grid_steps: 1001
+  save_dir: "outputs/evaluation"
+
+# Uji Robustness (simulasi kompresi ulang & perubahan resolusi meniru aplikasi pesan)
+robustness:
+  save_dir: "outputs/robustness"
+  scenarios:
+    - name: "original_clean"
+      jpeg_quality: null
+      scale: null
+      max_side: null
+    - name: "jpeg_q90"
+      jpeg_quality: 90
+      scale: null
+      max_side: null
+    - name: "jpeg_q80"
+      jpeg_quality: 80
+      scale: null
+      max_side: null
+    - name: "jpeg_q70"
+      jpeg_quality: 70
+      scale: null
+      max_side: null
+    - name: "jpeg_q60"
+      jpeg_quality: 60
+      scale: null
+      max_side: null
+    - name: "jpeg_q50"
+      jpeg_quality: 50
+      scale: null
+      max_side: null
+    - name: "resize_75pct"
+      jpeg_quality: null
+      scale: 0.75
+      max_side: null
+    - name: "resize_50pct"
+      jpeg_quality: null
+      scale: 0.50
+      max_side: null
+    - name: "msg_max1600_q75"
+      jpeg_quality: 75
+      scale: null
+      max_side: 1600
+    - name: "msg_max1280_q80"
+      jpeg_quality: 80
+      scale: null
+      max_side: 1280
+    - name: "msg_max1024_q70"
+      jpeg_quality: 70
+      scale: null
+      max_side: 1024
+
+# Pengukuran Efisiensi Komputasi
+efficiency:
+  warmup_runs: 20
+  benchmark_runs: 100
+  save_dir: "outputs/efficiency"
+
+# Grad-CAM
+gradcam:
+  target_layer: "cbam"          # "cbam" atau "last_conv"
+  colormap: "jet"
+  alpha: 0.45
+  max_samples_per_group: 5      # Maksimal sampel per kelompok TP/TN/FP/FN
+  save_dir: "outputs/gradcam"

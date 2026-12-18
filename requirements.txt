@@ -1,0 +1,20 @@
+# Core Deep Learning
+torch>=2.1.0
+torchvision>=0.16.0
+
+# Computer Vision & Image Processing
+opencv-python>=4.8.0
+Pillow>=10.0.0
+numpy>=1.24.0
+
+# Data & Metrics
+pandas>=2.0.0
+scikit-learn>=1.3.0
+scipy>=1.11.0
+matplotlib>=3.7.0
+PyYAML>=6.0
+tqdm>=4.65.0
+
+# Efficiency Profiling (opsional namun direkomendasikan untuk FLOPs & RAM)
+thop>=0.1.1.post2209072238
+psutil>=5.9.0

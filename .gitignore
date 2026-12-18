@@ -1,0 +1,24 @@
+# Privasi dataset e-KTP: jangan pernah commit data sensitif maupun mapping identitas
+data/ektp_raw/
+data/ektp_processed/
+data/private_mapping/
+data/casia_v2/
+
+# Output eksperimen & model checkpoint
+outputs/
+*.pt
+*.pth
+*.ckpt
+
+# Python cache & environment
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.env
+.ipynb_checkpoints/
+
+# OS files
+.DS_Store
+Thumbs.db
